@@ -1,5 +1,11 @@
 # KobraHub
 
+## 1.2
+- Bibliothek: Kategorien (Für deinen Kobra, Gadgets, Organizer, Werkzeug, Haushalt, Auto …) + alle 80 Unterkategorien
+- Filter: Filament (PLA, PETG, TPU, ABS, ASA, Holz, Carbon …), Sortierung (beliebt, neu, Bewertung, meistgedruckt), „Bewährt“
+- Deutsche Suchbegriffe werden automatisch übersetzt, endloses Nachladen beim Scrollen
+- Einrichtungs-Link: kobrahub://setup trägt Server und Schlüssel nach Updates automatisch ein
+
 ## 1.1.1
 - Drucker-Steuerung per FarolPrint-Anmeldung statt API-Schlüssel (die Schlüssel gelten nur für Slicer)
 

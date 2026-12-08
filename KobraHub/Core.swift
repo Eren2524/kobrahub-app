@@ -86,7 +86,7 @@ struct LibraryItem: Codable, Identifiable, Hashable {
     let likes: Int?
 }
 
-struct SearchResult: Codable { let items: [LibraryItem] }
+struct SearchResult: Codable { let items: [LibraryItem]; let query: String? }
 
 struct ModelFile: Codable, Identifiable, Hashable {
     let id: String

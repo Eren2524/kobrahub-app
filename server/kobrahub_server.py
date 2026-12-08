@@ -84,7 +84,7 @@ def load_cfg() -> dict[str, Any]:
 
 
 CFG = load_cfg()
-app = FastAPI(title="KobraHub Server", version="1.1")
+app = FastAPI(title="KobraHub Server", version="1.2")
 HTTP = requests.Session()
 HTTP.headers["User-Agent"] = "KobraHub/1.0 (+personal 3D printing app)"
 
@@ -320,18 +320,65 @@ def media_url(path: str | None) -> str | None:
     return path if path.startswith("http") else "https://media.printables.com/" + path.lstrip("/")
 
 
+# Häufige deutsche Suchwörter → Englisch (Printables/Thingiverse sind fast nur englisch)
+DE_EN = {
+    "schlüsselanhänger": "keychain", "schlüssel": "key", "anhänger": "pendant", "halter": "holder",
+    "halterung": "mount", "wandhalterung": "wall mount", "handy": "phone", "handyhalter": "phone holder",
+    "handyhülle": "phone case", "hülle": "case", "kabel": "cable", "kabelhalter": "cable holder",
+    "box": "box", "kiste": "box", "dose": "container", "deckel": "lid", "schublade": "drawer",
+    "organizer": "organizer", "werkzeug": "tool", "werkzeughalter": "tool holder", "haken": "hook",
+    "vase": "vase", "blumentopf": "planter", "topf": "pot", "lampe": "lamp", "licht": "light",
+    "uhr": "clock", "spiel": "game", "spielzeug": "toy", "auto": "car", "fahrrad": "bike",
+    "ebike": "ebike", "drache": "dragon", "figur": "figure", "katze": "cat", "hund": "dog",
+    "vogel": "bird", "fisch": "fish", "tier": "animal", "weihnachten": "christmas", "ostern": "easter",
+    "halloween": "halloween", "geschenk": "gift", "küche": "kitchen", "bad": "bathroom", "büro": "office",
+    "garten": "garden", "garage": "garage", "ständer": "stand", "kopfhörer": "headphone",
+    "controller": "controller", "lüfter": "fan", "filament": "filament", "spule": "spool",
+    "spulenhalter": "spool holder", "trockenbox": "dry box", "zahnrad": "gear", "schraube": "screw",
+    "mutter": "nut", "clip": "clip", "klammer": "clamp", "becher": "cup", "flasche": "bottle",
+    "flaschenöffner": "bottle opener", "öffner": "opener", "untersetzer": "coaster", "stift": "pen",
+    "stiftehalter": "pen holder", "brille": "glasses", "maske": "mask", "helm": "helmet", "schwert": "sword",
+    "würfel": "dice", "brettspiel": "board game", "puzzle": "puzzle", "rätsel": "puzzle",
+    "artikuliert": "articulated", "beweglich": "articulated", "gelenkig": "articulated", "ohne stützen": "no supports",
+    "drucken": "print", "magnet": "magnet", "fernbedienung": "remote", "tablet": "tablet", "laptop": "laptop",
+    "monitor": "monitor", "tastatur": "keyboard", "maus": "mouse", "regal": "shelf", "tür": "door",
+    "fenster": "window", "seife": "soap", "zahnbürste": "toothbrush", "gewürz": "spice", "messer": "knife",
+    "rasenmäher": "lawn mower", "akku": "battery", "batterie": "battery", "ladegerät": "charger",
+    "ladekabel": "charging cable", "stecker": "plug", "steckdose": "socket", "kamera": "camera",
+    "stativ": "tripod", "drohne": "drone", "rc": "rc", "modell": "model", "zubehör": "accessories",
+    "ersatzteil": "replacement part", "teil": "part", "abdeckung": "cover", "kappe": "cap",
+    "griff": "handle", "knopf": "knob", "rad": "wheel", "gitarre": "guitar", "musik": "music",
+    "lautsprecher": "speaker", "aquarium": "aquarium", "futter": "feeder", "napf": "bowl",
+}
+
+
+def translate_query(q: str) -> str:
+    low = q.lower().strip()
+    if low in DE_EN:
+        return DE_EN[low]
+    words = []
+    for w in re.split(r"\s+", low):
+        words.append(DE_EN.get(w, w))
+    return " ".join(words)
+
+
 @app.get("/api/library/search", dependencies=[Depends(auth)])
-def library_search(q: str, source: str = "printables", limit: int = 30):
+def library_search(q: str = "", source: str = "printables", limit: int = 30, offset: int = 0,
+                   category: int | None = None, materials: str = "", sort: str = "best_match",
+                   proven: bool = False):
     q = q.strip()
-    if not q:
-        return {"items": []}
+    query = translate_query(q) if q else ""
     try:
         if source == "thingiverse":
+            if not query:
+                query = "popular"
             tok = CFG.get("thingiverse_token")
             if not tok:
                 raise HTTPException(400, "Für Thingiverse fehlt der Token in config.json")
-            r = HTTP.get(f"https://api.thingiverse.com/search/{requests.utils.quote(q)}",
-                         params={"type": "things", "per_page": limit},
+            page = offset // max(limit, 1) + 1
+            r = HTTP.get(f"https://api.thingiverse.com/search/{requests.utils.quote(query)}",
+                         params={"type": "things", "per_page": limit, "page": page,
+                                 "sort": {"latest": "newest", "popular": "popular", "rating": "popular"}.get(sort, "relevant")},
                          headers={"Authorization": f"Bearer {tok}"}, timeout=15)
             r.raise_for_status()
             hits = r.json().get("hits", r.json() if isinstance(r.json(), list) else [])
@@ -339,18 +386,33 @@ def library_search(q: str, source: str = "printables", limit: int = 30):
                       "author": (h.get("creator") or {}).get("name", ""),
                       "image": h.get("preview_image") or h.get("thumbnail"),
                       "likes": h.get("like_count", 0)} for h in hits]
-            return {"items": items}
-        gql = """query Search($q: String!, $limit: Int) {
-          result: searchPrints2(query: $q, limit: $limit) {
-            items { id name slug likesCount user { publicUsername } image { filePath } }
-          }
-        }"""
-        d = printables(gql, {"q": q, "limit": limit})
+            return {"items": items, "query": query}
+        if sort not in ("best_match", "popular", "latest", "rating", "makes_count"):
+            sort = "best_match"
+        if not query and sort == "best_match":
+            sort = "popular"
+        args = ["$q: String!", "$limit: Int", "$offset: Int", "$ordering: SearchChoicesEnum"]
+        call = ["query: $q", "limit: $limit", "offset: $offset", "ordering: $ordering"]
+        variables: dict[str, Any] = {"q": query, "limit": limit, "offset": offset, "ordering": sort}
+        if category:
+            call.append(f"categoryId: {int(category)}")
+        mats = [m.strip() for m in materials.split(",") if m.strip().isdigit()]
+        if mats:
+            call.append(f"materialIds: [{', '.join(mats)}]")
+        if proven:
+            call.append("hasMake: true")
+        gql = f"""query Search({', '.join(args)}) {{
+          result: searchPrints2({', '.join(call)}) {{
+            items {{ id name slug likesCount makesCount user {{ publicUsername }} image {{ filePath }} }}
+          }}
+        }}"""
+        d = printables(gql, variables)
         items = [{"source": "printables", "id": str(i["id"]), "name": i.get("name", ""),
                   "author": (i.get("user") or {}).get("publicUsername", ""),
                   "image": media_url((i.get("image") or {}).get("filePath")),
-                  "likes": i.get("likesCount", 0)} for i in d.get("result", {}).get("items", [])]
-        return {"items": items}
+                  "likes": i.get("likesCount", 0), "makes": i.get("makesCount", 0)}
+                 for i in d.get("result", {}).get("items", [])]
+        return {"items": items, "query": query}
     except requests.RequestException as e:
         raise HTTPException(502, f"Bibliothek nicht erreichbar: {e}")
 
