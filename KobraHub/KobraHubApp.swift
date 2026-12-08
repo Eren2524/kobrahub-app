@@ -2,41 +2,54 @@ import SwiftUI
 
 @main
 struct KobraHubApp: App {
-    @State private var incoming: IncomingFile?
-    @State private var tab = 0
+    @StateObject private var router = AppRouter()
 
     var body: some Scene {
         WindowGroup {
-            TabView(selection: $tab) {
-                PrinterView()
-                    .tabItem { Label("Drucker", systemImage: "printer.fill") }
-                    .tag(0)
-                LibraryView()
-                    .tabItem { Label("Bibliothek", systemImage: "square.grid.2x2.fill") }
-                    .tag(1)
-                JobsView()
-                    .tabItem { Label("Aufträge", systemImage: "list.bullet.rectangle.fill") }
-                    .tag(2)
-                SettingsView()
-                    .tabItem { Label("Einstellungen", systemImage: "gearshape.fill") }
-                    .tag(3)
-            }
-            .tint(Theme.accent)
-            .preferredColorScheme(.dark)
-            .onOpenURL { url in
-                // STL/3MF aus Dateien, Safari, WhatsApp … mit "KobraHub" geöffnet
-                if url.isFileURL, let file = readFile(at: url) {
-                    incoming = file
-                } else if url.scheme == "kobrahub" {
-                    tab = url.host == "library" ? 1 : 0
+            RootView()
+                .environmentObject(router)
+        }
+    }
+}
+
+struct RootView: View {
+    @EnvironmentObject private var router: AppRouter
+
+    var body: some View {
+        TabView(selection: $router.tab) {
+            PrinterView()
+                .tabItem { Label("Drucker", systemImage: "printer.fill") }
+                .tag(Tab.printer)
+            SlicerView(plate: router.plate)
+                .tabItem { Label("Slicer", systemImage: "cube.transparent.fill") }
+                .tag(Tab.slicer)
+            LibraryView()
+                .tabItem { Label("Bibliothek", systemImage: "square.grid.2x2.fill") }
+                .tag(Tab.library)
+            JobsView()
+                .tabItem { Label("Aufträge", systemImage: "list.bullet.rectangle.fill") }
+                .tag(Tab.jobs)
+            SettingsView()
+                .tabItem { Label("Einstellungen", systemImage: "gearshape.fill") }
+                .tag(Tab.settings)
+        }
+        .tint(Theme.accent)
+        .preferredColorScheme(.dark)
+        .onOpenURL { url in
+            // STL/3MF aus Dateien, Safari, WhatsApp … mit „KobraHub“ geöffnet → speichern + auf die Platte
+            if url.isFileURL, let file = readFile(at: url) {
+                router.tab = Tab.slicer
+                Task { await router.plate.importFile(file) }
+            } else if url.scheme == "kobrahub" {
+                switch url.host {
+                case "slicer": router.tab = Tab.slicer
+                case "library": router.tab = Tab.library
+                default: router.tab = Tab.printer
                 }
             }
-            .sheet(item: $incoming) { file in
-                SliceView(target: .upload(file))
-            }
-            .onAppear {
-                if !API.isConfigured { tab = 3 }
-            }
+        }
+        .onAppear {
+            if !API.isConfigured { router.tab = Tab.settings }
         }
     }
 }

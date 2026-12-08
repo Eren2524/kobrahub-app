@@ -1,13 +1,13 @@
 import SwiftUI
 
 struct LibraryView: View {
+    @EnvironmentObject private var router: AppRouter
     @State private var query = ""
     @State private var source = "printables"
     @State private var items: [LibraryItem] = []
     @State private var loading = false
     @State private var error: String?
     @State private var showImporter = false
-    @State private var imported: IncomingFile?
 
     private let columns = [GridItem(.flexible(), spacing: 12), GridItem(.flexible(), spacing: 12)]
     private let ideas = ["Kobra 4 Upgrade", "Kabelhalter", "Handyhalter", "Fidget", "Schlüsselanhänger", "Werkzeughalter", "Filament Clip", "Organizer"]
@@ -56,10 +56,10 @@ struct LibraryView: View {
                 }
             }
             .fileImporter(isPresented: $showImporter, allowedContentTypes: modelTypes) { result in
-                if case .success(let url) = result { imported = readFile(at: url) }
-            }
-            .sheet(item: $imported) { file in
-                SliceView(target: .upload(file))
+                if case .success(let url) = result, let f = readFile(at: url) {
+                    router.tab = Tab.slicer
+                    Task { await router.plate.importFile(f) }
+                }
             }
         }
     }
@@ -85,18 +85,21 @@ struct ModelCard: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
-            AsyncImage(url: URL(string: item.image ?? "")) { phase in
-                if let img = phase.image {
-                    img.resizable().scaledToFill()
-                } else {
-                    Rectangle().fill(Color.white.opacity(0.05))
-                        .overlay(Image(systemName: "cube").foregroundStyle(.secondary))
+            Color.clear
+                .frame(height: 130)
+                .frame(maxWidth: .infinity)
+                .overlay {
+                    AsyncImage(url: URL(string: item.image ?? "")) { phase in
+                        if let img = phase.image {
+                            img.resizable().scaledToFill()
+                        } else {
+                            Rectangle().fill(Color.white.opacity(0.05))
+                                .overlay(Image(systemName: "cube").foregroundStyle(.secondary))
+                        }
+                    }
                 }
-            }
-            .frame(height: 130)
-            .clipped()
-            .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-            Text(item.name).font(.subheadline.bold()).lineLimit(2)
+                .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+            Text(item.name).font(.subheadline.bold()).lineLimit(2, reservesSpace: true)
             HStack {
                 Text(item.author ?? "").lineLimit(1)
                 Spacer()
@@ -105,7 +108,9 @@ struct ModelCard: View {
             .font(.caption2).foregroundStyle(.secondary)
         }
         .padding(8)
+        .frame(maxWidth: .infinity, alignment: .leading)
         .background(Theme.card, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .contentShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
     }
 }
 
@@ -127,9 +132,10 @@ struct FlowChips: View {
 
 struct ModelDetailView: View {
     let item: LibraryItem
+    @EnvironmentObject private var router: AppRouter
     @State private var detail: ModelDetail?
     @State private var error: String?
-    @State private var sliceFile: ModelFile?
+    @State private var fetching: String?
 
     var body: some View {
         ScrollView {
@@ -168,8 +174,13 @@ struct ModelDetailView: View {
                                 }
                             }
                             Spacer()
-                            Button("Slicen") { sliceFile = f }
-                                .buttonStyle(.borderedProminent).tint(Theme.accent)
+                            Button {
+                                Task { await addToPlate(f) }
+                            } label: {
+                                if fetching == f.id { ProgressView() } else { Label("Auf Platte", systemImage: "plus") }
+                            }
+                            .buttonStyle(.borderedProminent).tint(Theme.accent)
+                            .disabled(fetching != nil)
                         }
                         .card()
                     }
@@ -189,8 +200,19 @@ struct ModelDetailView: View {
         .background(Theme.bg.ignoresSafeArea())
         .navigationBarTitleDisplayMode(.inline)
         .task { await load() }
-        .sheet(item: $sliceFile) { f in
-            SliceView(target: .library(source: item.source, modelID: item.id, file: f, title: detail?.name ?? item.name))
+    }
+
+    private func addToPlate(_ f: ModelFile) async {
+        fetching = f.id
+        defer { fetching = nil }
+        do {
+            let ref = try await API.postJSON(FileRef.self, "/api/library/fetch",
+                                             ["source": item.source, "model_id": item.id, "file_id": f.id, "file_name": f.name],
+                                             timeout: 180)
+            router.tab = Tab.slicer
+            await router.plate.add(ref: ref.ref, name: f.name)
+        } catch {
+            self.error = error.localizedDescription
         }
     }
 

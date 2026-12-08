@@ -51,6 +51,17 @@ struct PrinterStatus: Codable {
     let bed: Double?
     let bed_target: Double?
     let filament_mm: Double?
+    let layer: Int?
+    let total_layers: Int?
+    let fan: Int?
+    let speed_factor: Double?
+    let control: Bool?
+    let position: [Double?]?
+
+    var positionZ: Double? {
+        guard let p = position, p.count > 2 else { return nil }
+        return p[2]
+    }
 
     var stateText: String {
         switch state {
@@ -129,6 +140,40 @@ struct SliceOptions {
     var brim = true
     var scalePercent: Double = 100
     var orient = false
+    var arrange = false
+}
+
+struct TempHistory: Codable { let nozzle: [Double]; let bed: [Double] }
+
+struct HistoryItem: Codable, Identifiable {
+    var id: String { (filename ?? "") + String(start ?? 0) }
+    let filename: String?
+    let status: String?
+    let start: Double?
+    let duration: Double?
+    let filament_mm: Double?
+}
+struct HistoryList: Codable { let items: [HistoryItem] }
+
+struct MyFile: Codable, Identifiable, Hashable {
+    var id: String { ref }
+    let ref: String
+    let name: String
+    let size: Double
+    let modified: Double
+    let folder: String
+}
+struct MyFileList: Codable { let items: [MyFile] }
+
+/// Gemeinsamer Zustand: aktiver Tab + Druckplatte
+@MainActor
+final class AppRouter: ObservableObject {
+    @Published var tab = 0
+    let plate = PlateStore()
+}
+
+enum Tab {
+    static let printer = 0, slicer = 1, library = 2, jobs = 3, settings = 4
 }
 
 struct IncomingFile: Identifiable {
@@ -207,6 +252,12 @@ enum API {
         let body = f?.finish()
         let data = try await request(path, method: "POST", body: body, contentType: f?.contentType, timeout: timeout)
         return try JSONDecoder().decode(T.self, from: data)
+    }
+
+    static func postJSON<T: Decodable>(_ type: T.Type, _ path: String, _ body: [String: Any], timeout: TimeInterval = 60) async throws -> T {
+        let data = try JSONSerialization.data(withJSONObject: body)
+        let res = try await request(path, method: "POST", body: data, contentType: "application/json", timeout: timeout)
+        return try JSONDecoder().decode(T.self, from: res)
     }
 
     static func postIgnoring(_ path: String) async throws {

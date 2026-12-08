@@ -1,5 +1,12 @@
 # KobraHub
 
+## 1.1
+- Neues Dashboard: Fortschrittsring, Schichten, Restzeit mit Uhrzeit, Temperaturkurven, Vollbild-Kamera, letzte Drucke
+- Schnellzugriff: PLA/PETG vorheizen, Abkühlen, Licht, Lüfter, Tempo (mit FarolPrint-Schlüssel)
+- Neuer Slicer-Tab mit 3D-Druckplatte: Modelle verschieben, drehen, skalieren, kopieren, mehrere Teile auf einer Platte
+- „Meine Dateien“: alle Modelle vom Claude-PC (Downloads + meine_modelle) direkt auf die Platte legen
+- Bibliothek: Bilder überlappen nicht mehr, „Auf Platte“ statt direkt slicen
+
 ## 1.0.1
 - Verbindung zum Claude-PC über Tailscale repariert (iOS-Sicherheitsregel)
 - Genauere Fehlermeldung, wenn der PC nicht erreichbar ist

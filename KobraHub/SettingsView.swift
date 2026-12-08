@@ -13,6 +13,9 @@ struct SettingsView: View {
     @State private var testResult: String?
     @State private var testOK = false
     @State private var testing = false
+    @State private var farolKey = ""
+    @State private var farolResult: String?
+    @State private var farolOK = false
 
     var body: some View {
         NavigationStack {
@@ -48,6 +51,25 @@ struct SettingsView: View {
                     }
                 }
 
+                Section {
+                    SecureField("FarolPrint-API-Schlüssel", text: $farolKey)
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
+                    Button {
+                        Task { await saveFarol() }
+                    } label: {
+                        Label("Steuerung freischalten", systemImage: "slider.horizontal.3")
+                    }
+                    .disabled(farolKey.trimmingCharacters(in: .whitespaces).isEmpty)
+                    if let farolResult {
+                        Text(farolResult).font(.footnote).foregroundStyle(farolOK ? Theme.accent : Theme.warm)
+                    }
+                } header: {
+                    Text("Drucker-Steuerung")
+                } footer: {
+                    Text("Für Vorheizen, Licht, Lüfter und Tempo. Am Claude-PC http://localhost:7100 öffnen → „OrcaSlicer verbinden“ → API-Schlüssel → Drucker wählen → „Schlüssel erzeugen“ und hier einfügen. Der Schlüssel wird nur auf deinem Claude-PC gespeichert.")
+                }
+
                 Section("So funktioniert's") {
                     Text("1. Am Kobra 4: Einstellungen → LAN-Modus einschalten.")
                     Text("2. Auf dem Claude-PC läuft die Drucker-Brücke (FarolPrint) und der KobraHub-Server.")
@@ -62,6 +84,18 @@ struct SettingsView: View {
             .scrollContentBackground(.hidden)
             .background(Theme.bg.ignoresSafeArea())
             .navigationTitle("Einstellungen")
+        }
+    }
+
+    private func saveFarol() async {
+        do {
+            _ = try await API.postJSON(OKResponse.self, "/api/config/farol", ["api_key": farolKey.trimmingCharacters(in: .whitespaces)])
+            farolOK = true
+            farolResult = "✓ Steuerung ist freigeschaltet"
+            farolKey = ""
+        } catch {
+            farolOK = false
+            farolResult = error.localizedDescription
         }
     }
 
