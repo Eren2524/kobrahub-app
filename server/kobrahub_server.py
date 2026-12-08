@@ -305,8 +305,18 @@ PRINTABLES_GQL = "https://api.printables.com/graphql/"
 
 
 def printables(query: str, variables: dict) -> dict:
-    r = HTTP.post(PRINTABLES_GQL, json={"query": query, "variables": variables},
-                  headers={"Content-Type": "application/json"}, timeout=15)
+    r = None
+    for attempt in range(3):
+        try:
+            # eigene Verbindung pro Anfrage: Printables schließt offen gehaltene Verbindungen nach einer Pause
+            r = requests.post(PRINTABLES_GQL, json={"query": query, "variables": variables},
+                              headers={"Content-Type": "application/json", "User-Agent": HTTP.headers["User-Agent"]},
+                              timeout=20)
+            break
+        except (requests.ConnectionError, requests.Timeout):
+            if attempt == 2:
+                raise
+            time.sleep(0.6 * (attempt + 1))
     r.raise_for_status()
     data = r.json()
     if data.get("errors"):
@@ -417,7 +427,7 @@ def library_search(q: str = "", source: str = "printables", limit: int = 30, off
                  for i in d.get("result", {}).get("items", [])]
         return {"items": items, "query": query}
     except requests.RequestException as e:
-        raise HTTPException(502, f"Bibliothek nicht erreichbar: {e}")
+        raise HTTPException(502, "Printables gerade nicht erreichbar – bitte gleich nochmal versuchen.")
 
 
 @app.get("/api/library/model/{source}/{mid}", dependencies=[Depends(auth)])
