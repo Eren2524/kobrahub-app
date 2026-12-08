@@ -185,7 +185,8 @@ enum API {
         do {
             (data, response) = try await URLSession.shared.data(for: req)
         } catch {
-            throw Failure(message: "Claude-PC nicht erreichbar. Läuft der KobraHub-Server und ist Tailscale an?")
+            let detail = (error as NSError).localizedDescription
+            throw Failure(message: "Claude-PC nicht erreichbar (\(detail)). Läuft der KobraHub-Server und ist Tailscale an?")
         }
         let code = (response as? HTTPURLResponse)?.statusCode ?? 0
         if code == 401 { throw Failure(message: "Falscher API-Schlüssel – siehe Einstellungen.") }

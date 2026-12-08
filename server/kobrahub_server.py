@@ -348,10 +348,11 @@ def resolve_profile(kind: str, name: str, depth: int = 0) -> dict:
         merged.update(p)
         p = merged
     p.pop("inherits", None)
-    p.pop("compatible_printers", None)
-    p.pop("compatible_printers_condition", None)
-    p["from"] = "User"
-    p["is_custom_defined"] = "0"
+    if depth == 0:
+        # Als "system"-Profil ausgeben: dann gilt der Profilname selbst als Systemname und die
+        # Kompatibilitaetspruefung des Slicers (compatible_printers) passt wie im Programm.
+        p["from"] = "system"
+        p["name"] = name
     return p
 
 
@@ -558,6 +559,13 @@ def slicer_check():
             missing.append(f"{kind}: {name}")
     info["missing"] = missing
     return info
+
+
+@app.post("/api/admin/restart", dependencies=[Depends(auth)])
+def admin_restart():
+    """Beendet den Server; start_kobrahub.bat startet ihn mit neuer Konfiguration/Code neu."""
+    threading.Timer(0.5, lambda: os._exit(0)).start()
+    return {"ok": True}
 
 
 @app.exception_handler(HTTPException)

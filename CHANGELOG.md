@@ -1,5 +1,9 @@
 # KobraHub
 
+## 1.0.1
+- Verbindung zum Claude-PC über Tailscale repariert (iOS-Sicherheitsregel)
+- Genauere Fehlermeldung, wenn der PC nicht erreichbar ist
+
 ## 1.0
 - Drucker-Tab: Live-Kamera, Fortschritt, Restzeit, Temperaturen, Pause/Weiter/Abbrechen
 - Bibliothek: Modelle aus Printables und Thingiverse suchen, Bilder & Dateien ansehen
