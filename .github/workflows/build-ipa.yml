@@ -1,0 +1,74 @@
+name: KobraHub IPA bauen
+on:
+  push:
+    branches: [ main ]
+    paths-ignore: [ 'server/**', '*.md' ]
+  workflow_dispatch:
+
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: macos-15
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Version lesen
+        id: ver
+        run: echo "version=$(grep -m1 'MARKETING_VERSION' project.yml | sed -E 's/.*"([0-9.]+)".*/\1/')" >> "$GITHUB_OUTPUT"
+
+      - name: XcodeGen installieren
+        run: brew install xcodegen
+
+      - name: Xcode-Projekt erzeugen
+        run: xcodegen generate
+
+      - name: App bauen (unsigniert)
+        run: |
+          set -o pipefail
+          xcodebuild -project KobraHub.xcodeproj -scheme KobraHub -configuration Release \
+            -sdk iphoneos -destination 'generic/platform=iOS' \
+            -derivedDataPath build CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" \
+            CURRENT_PROJECT_VERSION=${{ github.run_number }} build | tee build.log | grep -E "error:|BUILD (SUCCEEDED|FAILED)" || true
+          test -d build/Build/Products/Release-iphoneos/KobraHub.app
+
+      - name: Fehler anzeigen
+        if: failure()
+        run: grep -n "error:" build.log | head -60 || true
+
+      - name: IPA packen
+        run: |
+          rm -rf Payload && mkdir -p Payload
+          cp -R build/Build/Products/Release-iphoneos/KobraHub.app Payload/
+          rm -rf Payload/KobraHub.app/_CodeSignature Payload/KobraHub.app/Metadata.appintents
+          zip -qry KobraHub.ipa Payload
+          ls -la KobraHub.ipa
+
+      - name: Server-Paket packen
+        run: cd server && zip -qr ../KobraHub-Server.zip . -x '.venv/*' 'data/*' 'config.json'
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: KobraHub
+          path: |
+            KobraHub.ipa
+            KobraHub-Server.zip
+
+      - name: Release anlegen
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ steps.ver.outputs.version }}
+        run: |
+          TAG="kobrahub-v${VERSION}"
+          NOTES=$(awk -v v="## ${VERSION}" '$0==v{f=1;next} /^## /{f=0} f' CHANGELOG.md)
+          [ -z "$NOTES" ] && NOTES="- Fehlerbehebungen und Verbesserungen."
+          printf '%s\n\n<!-- build: %s -->\n' "$NOTES" "${{ github.run_number }}" > notes.md
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" KobraHub.ipa KobraHub-Server.zip --clobber
+          else
+            gh release create "$TAG" KobraHub.ipa KobraHub-Server.zip --title "KobraHub ${VERSION}" --notes-file notes.md
+          fi

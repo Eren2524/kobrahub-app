@@ -1,0 +1,8 @@
+*.xcodeproj/
+build/
+Payload/
+*.ipa
+server/.venv/
+server/data/
+server/config.json
+__pycache__/
