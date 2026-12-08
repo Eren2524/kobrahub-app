@@ -61,7 +61,7 @@ DEFAULT_CFG: dict[str, Any] = {
 def load_cfg() -> dict[str, Any]:
     cfg = dict(DEFAULT_CFG)
     if CFG_PATH.exists():
-        cfg.update(json.loads(CFG_PATH.read_text(encoding="utf-8")))
+        cfg.update(json.loads(CFG_PATH.read_text(encoding="utf-8-sig")))
     if not cfg.get("api_key"):
         cfg["api_key"] = uuid.uuid4().hex[:24]
         CFG_PATH.write_text(json.dumps(cfg, indent=2, ensure_ascii=False), encoding="utf-8")
