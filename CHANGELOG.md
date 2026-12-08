@@ -1,5 +1,8 @@
 # KobraHub
 
+## 1.1.1
+- Drucker-Steuerung per FarolPrint-Anmeldung statt API-Schlüssel (die Schlüssel gelten nur für Slicer)
+
 ## 1.1
 - Neues Dashboard: Fortschrittsring, Schichten, Restzeit mit Uhrzeit, Temperaturkurven, Vollbild-Kamera, letzte Drucke
 - Schnellzugriff: PLA/PETG vorheizen, Abkühlen, Licht, Lüfter, Tempo (mit FarolPrint-Schlüssel)

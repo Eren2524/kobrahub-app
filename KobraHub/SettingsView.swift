@@ -13,7 +13,8 @@ struct SettingsView: View {
     @State private var testResult: String?
     @State private var testOK = false
     @State private var testing = false
-    @State private var farolKey = ""
+    @State private var farolEmail = ""
+    @State private var farolPassword = ""
     @State private var farolResult: String?
     @State private var farolOK = false
 
@@ -52,22 +53,26 @@ struct SettingsView: View {
                 }
 
                 Section {
-                    SecureField("FarolPrint-API-Schlüssel", text: $farolKey)
+                    TextField("E-Mail (FarolPrint-Konto)", text: $farolEmail)
+                        .keyboardType(.emailAddress)
+                        .textContentType(.username)
                         .textInputAutocapitalization(.never)
                         .autocorrectionDisabled()
+                    SecureField("Passwort", text: $farolPassword)
+                        .textContentType(.password)
                     Button {
                         Task { await saveFarol() }
                     } label: {
                         Label("Steuerung freischalten", systemImage: "slider.horizontal.3")
                     }
-                    .disabled(farolKey.trimmingCharacters(in: .whitespaces).isEmpty)
+                    .disabled(farolEmail.isEmpty || farolPassword.isEmpty)
                     if let farolResult {
                         Text(farolResult).font(.footnote).foregroundStyle(farolOK ? Theme.accent : Theme.warm)
                     }
                 } header: {
                     Text("Drucker-Steuerung")
                 } footer: {
-                    Text("Für Vorheizen, Licht, Lüfter und Tempo. Am Claude-PC http://localhost:7100 öffnen → „OrcaSlicer verbinden“ → API-Schlüssel → Drucker wählen → „Schlüssel erzeugen“ und hier einfügen. Der Schlüssel wird nur auf deinem Claude-PC gespeichert.")
+                    Text("Für Vorheizen, Licht, Lüfter und Tempo: einmal mit dem Konto anmelden, das du in FarolPrint (localhost:7100) angelegt hast. Dein Passwort wird nicht gespeichert – der Claude-PC merkt sich nur die Anmeldung (30 Tage, verlängert sich bei Nutzung).")
                 }
 
                 Section("So funktioniert's") {
@@ -89,14 +94,15 @@ struct SettingsView: View {
 
     private func saveFarol() async {
         do {
-            _ = try await API.postJSON(OKResponse.self, "/api/config/farol", ["api_key": farolKey.trimmingCharacters(in: .whitespaces)])
+            _ = try await API.postJSON(OKResponse.self, "/api/config/farol-login",
+                                       ["email": farolEmail.trimmingCharacters(in: .whitespaces), "password": farolPassword])
             farolOK = true
             farolResult = "✓ Steuerung ist freigeschaltet"
-            farolKey = ""
         } catch {
             farolOK = false
             farolResult = error.localizedDescription
         }
+        farolPassword = ""
     }
 
     private func test() async {

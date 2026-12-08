@@ -68,7 +68,7 @@ DEFAULT_CFG: dict[str, Any] = {
     "thingiverse_token": "",
     "bed_size_mm": [260, 260, 260],
     "farol_url": "http://127.0.0.1:7100",
-    "farol_api_key": "",
+    "farol_cookies": {},
     "my_model_dirs": [],                 # leer = Downloads + C:\\KobraHub\\meine_modelle
 }
 
@@ -149,7 +149,7 @@ def status():
         "fan": round((res.get("fan", {}).get("speed") or 0) * (100 if (res.get("fan", {}).get("speed") or 0) <= 1 else 1)),
         "speed_factor": res.get("gcode_move", {}).get("speed_factor"),
         "position": (res.get("toolhead", {}).get("position") or [None] * 3)[:3],
-        "control": bool(CFG.get("farol_api_key")),
+        "control": bool(CFG.get("farol_cookies")),
     }
 
 
@@ -183,18 +183,18 @@ _FAROL_PRINTER: dict[str, str] = {}
 
 
 def farol(path: str, method: str = "GET", body: dict | None = None) -> Any:
-    key = CFG.get("farol_api_key")
-    if not key:
-        raise HTTPException(409, "Für die Steuerung fehlt der FarolPrint-API-Schlüssel (App → Einstellungen).")
+    cookies = CFG.get("farol_cookies") or {}
+    if not cookies:
+        raise HTTPException(409, "Steuerung noch nicht freigeschaltet: in der App unter Einstellungen mit deinem FarolPrint-Konto anmelden.")
     try:
-        r = HTTP.request(method, CFG["farol_url"].rstrip("/") + path, json=body,
-                         headers={"x-api-key": key}, timeout=10)
+        r = HTTP.request(method, CFG["farol_url"].rstrip("/") + path, json=body, cookies=cookies,
+                         headers={"Origin": "http://localhost:7100"}, timeout=10)
     except requests.RequestException as e:
         raise HTTPException(502, f"FarolPrint nicht erreichbar: {e}")
     if r.status_code == 401:
-        raise HTTPException(401, "FarolPrint lehnt den API-Schlüssel ab.")
+        raise HTTPException(409, "FarolPrint-Anmeldung abgelaufen – in der App unter Einstellungen neu anmelden.")
     if r.status_code >= 400:
-        raise HTTPException(r.status_code, f"FarolPrint: {r.text[:200]}")
+        raise HTTPException(502 if r.status_code >= 500 else 409, f"FarolPrint: {r.text[:200]}")
     return r.json() if r.content else {}
 
 
@@ -226,16 +226,44 @@ def control(cmd: dict = Body(...)):
     return {"ok": True}
 
 
-@app.post("/api/config/farol", dependencies=[Depends(auth)])
-def set_farol_key(body: dict = Body(...)):
-    CFG["farol_api_key"] = (body.get("api_key") or "").strip()
-    _FAROL_PRINTER.clear()
+def save_cfg_key(key: str, value: Any) -> None:
+    CFG[key] = value
     saved = json.loads(CFG_PATH.read_text(encoding="utf-8-sig")) if CFG_PATH.exists() else {}
-    saved["farol_api_key"] = CFG["farol_api_key"]
+    saved[key] = value
     CFG_PATH.write_text(json.dumps(saved, indent=2, ensure_ascii=False), encoding="utf-8")
-    if CFG["farol_api_key"]:
-        farol_printer_id()
-    return {"ok": True, "control": bool(CFG["farol_api_key"])}
+
+
+@app.post("/api/config/farol-login", dependencies=[Depends(auth)])
+def farol_login(body: dict = Body(...)):
+    """Einmal bei FarolPrint anmelden. Gespeichert wird nur das Sitzungs-Cookie, nie das Passwort."""
+    email, password = (body.get("email") or "").strip(), body.get("password") or ""
+    if not email or not password:
+        raise HTTPException(400, "E-Mail und Passwort eingeben")
+    s = requests.Session()
+    try:
+        r = s.post(CFG["farol_url"].rstrip("/") + "/api/auth/sign-in/email",
+                   json={"email": email, "password": password, "rememberMe": True},
+                   headers={"Origin": "http://localhost:7100"}, timeout=10)
+    except requests.RequestException as e:
+        raise HTTPException(502, f"FarolPrint nicht erreichbar: {e}")
+    if r.status_code == 401:
+        raise HTTPException(409, "FarolPrint: E-Mail oder Passwort falsch")
+    if r.status_code >= 400:
+        raise HTTPException(409, f"FarolPrint-Anmeldung fehlgeschlagen: {r.text[:200]}")
+    cookies = s.cookies.get_dict()
+    if not cookies:
+        raise HTTPException(502, "FarolPrint hat keine Sitzung zurückgegeben")
+    save_cfg_key("farol_cookies", cookies)
+    _FAROL_PRINTER.clear()
+    farol_printer_id()
+    return {"ok": True, "control": True}
+
+
+@app.post("/api/config/farol-logout", dependencies=[Depends(auth)])
+def farol_logout():
+    save_cfg_key("farol_cookies", {})
+    _FAROL_PRINTER.clear()
+    return {"ok": True}
 
 
 @app.post("/api/print/{action}", dependencies=[Depends(auth)])

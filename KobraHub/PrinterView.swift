@@ -255,7 +255,7 @@ struct PrinterView: View {
                 }
             }
             if status?.control != true {
-                Text("Für Vorheizen, Licht, Lüfter und Tempo braucht KobraHub einmal einen FarolPrint-API-Schlüssel (Einstellungen).")
+                Text("Für Vorheizen, Licht, Lüfter und Tempo einmal in den Einstellungen mit deinem FarolPrint-Konto anmelden.")
                     .font(.caption).foregroundStyle(.secondary)
             }
             LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 10), count: 3), spacing: 10) {
