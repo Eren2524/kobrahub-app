@@ -26,8 +26,18 @@ import uuid
 from pathlib import Path
 from typing import Any
 
+import sys
+
+try:
+    import numpy as np  # noqa: F401
+    import trimesh
+except ImportError:  # beim ersten Start nach einem Update fehlende Pakete nachinstallieren
+    subprocess.run([sys.executable, "-m", "pip", "install", "-q", "trimesh", "numpy", "lxml", "networkx"], check=False)
+    import numpy as np  # noqa: F401
+    import trimesh
+
 import requests
-from fastapi import Depends, FastAPI, File, Form, Header, HTTPException, UploadFile
+from fastapi import Body, Depends, FastAPI, File, Form, Header, HTTPException, UploadFile
 from fastapi.responses import FileResponse, JSONResponse, Response, StreamingResponse
 
 BASE = Path(__file__).resolve().parent
@@ -36,7 +46,9 @@ DATA = BASE / "data"
 MODELS = DATA / "models"
 JOBS = DATA / "jobs"
 PROFILES = DATA / "profiles"
-for d in (MODELS, JOBS, PROFILES):
+MESHES = DATA / "meshes"
+MY_MODELS = BASE / "meine_modelle"
+for d in (MODELS, JOBS, PROFILES, MESHES, MY_MODELS):
     d.mkdir(parents=True, exist_ok=True)
 
 DEFAULT_CFG: dict[str, Any] = {
@@ -55,6 +67,9 @@ DEFAULT_CFG: dict[str, Any] = {
     },
     "thingiverse_token": "",
     "bed_size_mm": [260, 260, 260],
+    "farol_url": "http://127.0.0.1:7100",
+    "farol_api_key": "",
+    "my_model_dirs": [],                 # leer = Downloads + C:\\KobraHub\\meine_modelle
 }
 
 
@@ -69,7 +84,7 @@ def load_cfg() -> dict[str, Any]:
 
 
 CFG = load_cfg()
-app = FastAPI(title="KobraHub Server", version="1.0")
+app = FastAPI(title="KobraHub Server", version="1.1")
 HTTP = requests.Session()
 HTTP.headers["User-Agent"] = "KobraHub/1.0 (+personal 3D printing app)"
 
@@ -106,15 +121,16 @@ def ping():
 
 @app.get("/api/status", dependencies=[Depends(auth)])
 def status():
-    q = "print_stats&extruder&heater_bed&display_status&virtual_sdcard&webhooks"
+    q = "print_stats&extruder&heater_bed&display_status&virtual_sdcard&webhooks&fan&toolhead&gcode_move"
     res = mr(f"/printer/objects/query?{q}").get("result", {}).get("status", {})
     ps = res.get("print_stats", {})
     ds = res.get("display_status", {})
     vs = res.get("virtual_sdcard", {})
+    info = ps.get("info") or {}
     progress = ds.get("progress") or vs.get("progress") or 0.0
     printed = ps.get("print_duration") or 0.0
-    left = None
-    if progress and progress > 0.01:
+    left = ps.get("remain_time") or None
+    if not left and progress and progress > 0.01:
         left = max(0.0, printed / progress - printed)
     return {
         "state": ps.get("state", res.get("webhooks", {}).get("state", "unbekannt")),
@@ -128,7 +144,98 @@ def status():
         "bed": res.get("heater_bed", {}).get("temperature"),
         "bed_target": res.get("heater_bed", {}).get("target"),
         "filament_mm": ps.get("filament_used"),
+        "layer": info.get("current_layer"),
+        "total_layers": info.get("total_layer"),
+        "fan": round((res.get("fan", {}).get("speed") or 0) * (100 if (res.get("fan", {}).get("speed") or 0) <= 1 else 1)),
+        "speed_factor": res.get("gcode_move", {}).get("speed_factor"),
+        "position": (res.get("toolhead", {}).get("position") or [None] * 3)[:3],
+        "control": bool(CFG.get("farol_api_key")),
     }
+
+
+@app.get("/api/temps", dependencies=[Depends(auth)])
+def temps(points: int = 120):
+    """Temperaturverlauf der letzten Minuten (1 Wert pro Sekunde vom Drucker)."""
+    r = mr("/server/temperature_store").get("result", {})
+    out = {}
+    for key, name in (("extruder", "nozzle"), ("heater_bed", "bed")):
+        t = (r.get(key) or {}).get("temperatures") or []
+        out[name] = [round(v, 1) for v in t[-points:]]
+    return out
+
+
+@app.get("/api/history", dependencies=[Depends(auth)])
+def history(limit: int = 15):
+    try:
+        r = mr(f"/server/history/list?limit={limit}&order=desc").get("result", {})
+    except HTTPException:
+        return {"items": []}
+    items = [{"filename": j.get("filename"), "status": j.get("status"), "start": j.get("start_time"),
+              "duration": j.get("print_duration") or j.get("total_duration"),
+              "filament_mm": j.get("filament_used")} for j in r.get("jobs", [])]
+    return {"items": items}
+
+
+# --------------------------------------------------------------------------
+# Steuerung über die FarolPrint-API (braucht einen FarolPrint-API-Schlüssel)
+# --------------------------------------------------------------------------
+_FAROL_PRINTER: dict[str, str] = {}
+
+
+def farol(path: str, method: str = "GET", body: dict | None = None) -> Any:
+    key = CFG.get("farol_api_key")
+    if not key:
+        raise HTTPException(409, "Für die Steuerung fehlt der FarolPrint-API-Schlüssel (App → Einstellungen).")
+    try:
+        r = HTTP.request(method, CFG["farol_url"].rstrip("/") + path, json=body,
+                         headers={"x-api-key": key}, timeout=10)
+    except requests.RequestException as e:
+        raise HTTPException(502, f"FarolPrint nicht erreichbar: {e}")
+    if r.status_code == 401:
+        raise HTTPException(401, "FarolPrint lehnt den API-Schlüssel ab.")
+    if r.status_code >= 400:
+        raise HTTPException(r.status_code, f"FarolPrint: {r.text[:200]}")
+    return r.json() if r.content else {}
+
+
+def farol_printer_id() -> str:
+    if "id" not in _FAROL_PRINTER:
+        lst = farol("/api/v1/printers")
+        items = lst if isinstance(lst, list) else (lst.get("items") or lst.get("printers") or [])
+        if not items:
+            raise HTTPException(404, "In FarolPrint ist kein Drucker eingetragen.")
+        _FAROL_PRINTER["id"] = str(items[0]["id"])
+    return _FAROL_PRINTER["id"]
+
+
+@app.post("/api/control", dependencies=[Depends(auth)])
+def control(cmd: dict = Body(...)):
+    pid = farol_printer_id()
+    a = cmd.get("action")
+    if a == "temperature":
+        body = {k: float(cmd[k]) for k in ("nozzle", "bed") if cmd.get(k) is not None}
+        farol(f"/api/v1/printers/{pid}/temperature", "POST", body)
+    elif a == "fan":
+        farol(f"/api/v1/printers/{pid}/fan", "POST", {"speed": int(cmd.get("speed", 0))})
+    elif a == "light":
+        farol(f"/api/v1/printers/{pid}/light", "POST", {"on": bool(cmd.get("on"))})
+    elif a == "speed":
+        farol(f"/api/v1/printers/{pid}/speed", "POST", {"mode": int(cmd.get("mode", 2))})
+    else:
+        raise HTTPException(400, "Unbekannte Aktion")
+    return {"ok": True}
+
+
+@app.post("/api/config/farol", dependencies=[Depends(auth)])
+def set_farol_key(body: dict = Body(...)):
+    CFG["farol_api_key"] = (body.get("api_key") or "").strip()
+    _FAROL_PRINTER.clear()
+    saved = json.loads(CFG_PATH.read_text(encoding="utf-8-sig")) if CFG_PATH.exists() else {}
+    saved["farol_api_key"] = CFG["farol_api_key"]
+    CFG_PATH.write_text(json.dumps(saved, indent=2, ensure_ascii=False), encoding="utf-8")
+    if CFG["farol_api_key"]:
+        farol_printer_id()
+    return {"ok": True, "control": bool(CFG["farol_api_key"])}
 
 
 @app.post("/api/print/{action}", dependencies=[Depends(auth)])
@@ -391,6 +498,27 @@ def parse_gcode_meta(gcode: Path) -> dict:
     return meta
 
 
+def extract_thumbnail(gcode: Path, dest: Path) -> bool:
+    """Das größte im G-Code eingebettete Vorschaubild (PNG) speichern."""
+    import base64
+    try:
+        head = gcode.read_bytes()[:3_000_000].decode("utf-8", "ignore")
+    except OSError:
+        return False
+    best = b""
+    for m in re.finditer(r"; *thumbnail\w* begin[^\n]*\n(.*?); *thumbnail\w* end", head, re.S):
+        data = "".join(line.lstrip("; ").strip() for line in m.group(1).splitlines())
+        try:
+            raw = base64.b64decode(data)
+        except Exception:
+            continue
+        if raw[:4] == b"\x89PNG" and len(raw) > len(best):
+            best = raw
+    if best:
+        dest.write_bytes(best)
+    return bool(best)
+
+
 def run_slice(job_id: str, model: Path, opts: dict) -> None:
     js = JOB_STATE[job_id]
     try:
@@ -413,7 +541,7 @@ def run_slice(job_id: str, model: Path, opts: dict) -> None:
         fp = write_profile("filament", filament, job_id)
         out = JOBS / job_id
         out.mkdir(exist_ok=True)
-        cmd = [exe, "--slice", "0", "--arrange", "1", "--orient", "1" if opts.get("orient") else "0",
+        cmd = [exe, "--slice", "0", "--arrange", "1" if opts.get("arrange", True) else "0", "--orient", "1" if opts.get("orient") else "0",
                "--load-settings", f"{mp};{pp}", "--load-filaments", str(fp),
                "--outputdir", str(out)]
         if opts.get("scale") and float(opts["scale"]) != 1.0:
@@ -432,6 +560,7 @@ def run_slice(job_id: str, model: Path, opts: dict) -> None:
         final = out / (re.sub(r"[^\w\-]+", "_", model.stem)[:60] + ".gcode")
         g.rename(final)
         js.update(state="done", gcode=final.name, **parse_gcode_meta(final))
+        js["thumbnail"] = extract_thumbnail(final, out / "thumbnail.png")
     except HTTPException as e:
         js.update(state="error", error=str(e.detail))
     except subprocess.TimeoutExpired:
@@ -535,6 +664,131 @@ def job_gcode(jid: str):
     if j.get("state") != "done":
         raise HTTPException(404, "Kein G-Code")
     return FileResponse(JOBS / jid / j["gcode"], filename=j["gcode"])
+
+
+@app.get("/api/jobs/{jid}/thumbnail")
+def job_thumbnail(jid: str, _: None = Depends(auth)):
+    f = JOBS / jid / "thumbnail.png"
+    if not f.exists():
+        raise HTTPException(404, "Kein Vorschaubild")
+    return FileResponse(f, media_type="image/png")
+
+
+# --------------------------------------------------------------------------
+# Meine Dateien + 3D-Platte
+# --------------------------------------------------------------------------
+MODEL_EXT = (".stl", ".3mf", ".obj")
+
+
+def my_dirs() -> dict[str, Path]:
+    if CFG.get("my_model_dirs"):
+        return {f"d{i}": Path(p) for i, p in enumerate(CFG["my_model_dirs"])}
+    return {"m": MY_MODELS, "d": Path(os.environ.get("USERPROFILE", str(Path.home()))) / "Downloads"}
+
+
+def resolve_ref(ref: str) -> Path:
+    """ref = 'my:<ordner>/<datei>' (Meine Dateien) oder 'lib:<datei>' (aus der Bibliothek geladen)."""
+    if ref.startswith("lib:"):
+        p = MODELS / Path(ref[4:]).name
+    elif ref.startswith("my:") and "/" in ref:
+        folder, name = ref[3:].split("/", 1)
+        base = my_dirs().get(folder)
+        if base is None:
+            raise HTTPException(404, "Ordner unbekannt")
+        p = base / Path(name).name
+    else:
+        raise HTTPException(400, "Ungültige Datei-Referenz")
+    if not p.exists():
+        raise HTTPException(404, f"Datei nicht gefunden: {p.name}")
+    return p
+
+
+@app.get("/api/myfiles", dependencies=[Depends(auth)])
+def myfiles():
+    items = []
+    for key, d in my_dirs().items():
+        if not d.exists():
+            continue
+        for f in d.iterdir():
+            if f.is_file() and f.suffix.lower() in MODEL_EXT:
+                st = f.stat()
+                items.append({"ref": f"my:{key}/{f.name}", "name": f.name, "size": st.st_size,
+                              "modified": st.st_mtime, "folder": "Meine Modelle" if key == "m" else d.name})
+    items.sort(key=lambda i: i["modified"], reverse=True)
+    return {"items": items}
+
+
+@app.post("/api/myfiles/upload", dependencies=[Depends(auth)])
+async def myfiles_upload(file: UploadFile = File(...)):
+    name = re.sub(r"[^\w.\- ]+", "_", file.filename or "modell.stl").strip() or "modell.stl"
+    if not name.lower().endswith(MODEL_EXT):
+        raise HTTPException(400, "Nur STL, 3MF oder OBJ")
+    dest = MY_MODELS / name
+    if dest.exists():
+        dest = MY_MODELS / f"{dest.stem}_{time.strftime('%H%M%S')}{dest.suffix}"
+    dest.write_bytes(await file.read())
+    return {"ref": f"my:m/{dest.name}", "name": dest.name}
+
+
+@app.post("/api/library/fetch", dependencies=[Depends(auth)])
+def library_fetch(body: dict = Body(...)):
+    p = download_library_file(body["source"], str(body["model_id"]), str(body["file_id"]), body["file_name"])
+    return {"ref": f"lib:{p.name}", "name": body["file_name"]}
+
+
+def load_mesh(path: Path) -> "trimesh.Trimesh":
+    m = trimesh.load(str(path), force="mesh")
+    if not isinstance(m, trimesh.Trimesh) or len(m.faces) == 0:
+        raise HTTPException(400, f"{path.name} enthält kein 3D-Modell")
+    return m
+
+
+@app.get("/api/mesh")
+def mesh(ref: str, _: None = Depends(auth)):
+    """Modell als binäre STL für die 3D-Platte in der App (3MF/OBJ werden umgewandelt)."""
+    src = resolve_ref(ref)
+    cache = MESHES / (re.sub(r"[^\w.\-]+", "_", ref) + f"_{int(src.stat().st_mtime)}.stl")
+    if not cache.exists():
+        m = load_mesh(src)
+        if len(m.faces) > 400_000:  # sehr feine Modelle für die Vorschau vereinfachen
+            try:
+                m = m.simplify_quadric_decimation(face_count=400_000)
+            except Exception:
+                pass
+        m.export(str(cache))
+    return FileResponse(cache, media_type="model/stl", filename=src.stem + ".stl")
+
+
+@app.post("/api/slice/plate", dependencies=[Depends(auth)])
+def slice_plate(body: dict = Body(...)):
+    """Platte aus der App: objects=[{ref,x,y,rot,scale}], options={quality,infill,...,arrange}."""
+    objs = body.get("objects") or []
+    if not objs:
+        raise HTTPException(400, "Die Platte ist leer")
+    scene = trimesh.Scene()
+    names = []
+    for i, o in enumerate(objs):
+        m = load_mesh(resolve_ref(o["ref"])).copy()
+        c = m.bounds.mean(axis=0)
+        m.apply_translation([-c[0], -c[1], -m.bounds[0][2]])
+        s_ = float(o.get("scale", 1.0))
+        if s_ != 1.0:
+            m.apply_scale(s_)
+        rot = float(o.get("rot", 0.0))
+        if rot:
+            m.apply_transform(trimesh.transformations.rotation_matrix(np.radians(rot), [0, 0, 1]))
+        m.apply_translation([float(o.get("x", 130)), float(o.get("y", 130)), -m.bounds[0][2]])
+        nm = Path(o["ref"].split("/")[-1].split(":")[-1]).stem[:40] or f"Teil{i + 1}"
+        names.append(nm)
+        scene.add_geometry(m, node_name=f"{i + 1}_{nm}", geom_name=f"{i + 1}_{nm}")
+    title = body.get("title") or (names[0] if len(names) == 1 else f"{names[0]} + {len(names) - 1} weitere")
+    dest = MODELS / f"platte_{time.strftime('%Y%m%d-%H%M%S')}.3mf"
+    scene.export(str(dest))
+    o = body.get("options") or {}
+    opts = read_opts(o.get("quality", "standard"), int(o.get("infill", 15)), bool(o.get("supports", False)),
+                     bool(o.get("brim", True)), 1.0, bool(o.get("orient", False)))
+    opts["arrange"] = bool(o.get("arrange", False))
+    return new_job(dest, opts, title)
 
 
 @app.get("/api/slicer/check", dependencies=[Depends(auth)])
