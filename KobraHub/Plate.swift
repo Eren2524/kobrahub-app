@@ -169,9 +169,11 @@ final class PlateStore: ObservableObject {
         do {
             var form = Multipart()
             form.file("file", filename: file.name, file.data)
-            let res = try await API.post(FileRef.self, "/api/myfiles/upload", form: form, timeout: 180)
+            let res = try await API.post(UploadResult.self, "/api/myfiles/upload", form: form, timeout: 180)
             loading = nil
-            await add(ref: res.ref, name: res.name)
+            for f in res.all ?? [FileRef(ref: res.ref, name: res.name)] {
+                await add(ref: f.ref, name: f.name)
+            }
         } catch {
             self.error = error.localizedDescription
         }
@@ -273,6 +275,7 @@ final class PlateStore: ObservableObject {
 }
 
 struct FileRef: Codable { let ref: String; let name: String }
+struct UploadResult: Codable { let ref: String; let name: String; let all: [FileRef]? }
 
 // MARK: - 3D-Ansicht
 

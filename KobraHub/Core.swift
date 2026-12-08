@@ -300,3 +300,7 @@ struct Multipart {
 
 struct OKResponse: Codable { let ok: Bool? }
 struct PingResponse: Codable { let ok: Bool; let name: String; let version: String }
+
+extension URL: @retroactive Identifiable {
+    public var id: String { absoluteString }
+}

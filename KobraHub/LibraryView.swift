@@ -617,6 +617,7 @@ struct ModelDetailView: View {
     @State private var detail: ModelDetail?
     @State private var error: String?
     @State private var fetching: String?
+    @State private var webDownload: URL?
 
     var body: some View {
         ScrollView {
@@ -681,9 +682,18 @@ struct ModelDetailView: View {
         .background(Theme.bg.ignoresSafeArea())
         .navigationBarTitleDisplayMode(.inline)
         .task { await load() }
+        .sheet(item: $webDownload) { url in
+            WebDownloadSheet(url: url, title: detail?.name ?? item.name)
+        }
     }
 
     private func addToPlate(_ f: ModelFile) async {
+        // Printables erlaubt Downloads nur nach eigener Bestätigung im Browser → Seite in der App öffnen
+        if item.source == "printables" {
+            let base = detail?.url ?? "https://www.printables.com/model/\(item.id)"
+            webDownload = URL(string: base.hasSuffix("/files") ? base : base + "/files")
+            return
+        }
         fetching = f.id
         defer { fetching = nil }
         do {

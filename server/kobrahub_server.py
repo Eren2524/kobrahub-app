@@ -821,16 +821,42 @@ def myfiles():
     return {"items": items}
 
 
+def _unique(dest: Path) -> Path:
+    if not dest.exists():
+        return dest
+    return dest.with_name(f"{dest.stem}_{time.strftime('%H%M%S')}{dest.suffix}")
+
+
 @app.post("/api/myfiles/upload", dependencies=[Depends(auth)])
 async def myfiles_upload(file: UploadFile = File(...)):
+    """Speichert ein Modell in „Meine Modelle“. ZIP-Pakete (z. B. von Printables) werden entpackt."""
+    import io
+    import zipfile
     name = re.sub(r"[^\w.\- ]+", "_", file.filename or "modell.stl").strip() or "modell.stl"
-    if not name.lower().endswith(MODEL_EXT):
-        raise HTTPException(400, "Nur STL, 3MF oder OBJ")
-    dest = MY_MODELS / name
-    if dest.exists():
-        dest = MY_MODELS / f"{dest.stem}_{time.strftime('%H%M%S')}{dest.suffix}"
-    dest.write_bytes(await file.read())
-    return {"ref": f"my:m/{dest.name}", "name": dest.name}
+    data = await file.read()
+    saved: list[dict] = []
+    if name.lower().endswith(".zip") or data[:2] == b"PK" and not name.lower().endswith(".3mf"):
+        try:
+            zf = zipfile.ZipFile(io.BytesIO(data))
+        except zipfile.BadZipFile:
+            raise HTTPException(400, "Das ZIP-Archiv ist beschädigt")
+        for info in zf.infolist():
+            base = Path(info.filename).name
+            if info.is_dir() or not base.lower().endswith(MODEL_EXT) or base.startswith("."):
+                continue
+            safe = re.sub(r"[^\w.\- ]+", "_", base).strip()
+            dest = _unique(MY_MODELS / safe)
+            dest.write_bytes(zf.read(info))
+            saved.append({"ref": f"my:m/{dest.name}", "name": dest.name})
+        if not saved:
+            raise HTTPException(400, "Im ZIP ist keine STL-, 3MF- oder OBJ-Datei")
+    else:
+        if not name.lower().endswith(MODEL_EXT):
+            raise HTTPException(400, "Nur STL, 3MF, OBJ oder ZIP")
+        dest = _unique(MY_MODELS / name)
+        dest.write_bytes(data)
+        saved.append({"ref": f"my:m/{dest.name}", "name": dest.name})
+    return {"ref": saved[0]["ref"], "name": saved[0]["name"], "all": saved}
 
 
 @app.post("/api/library/fetch", dependencies=[Depends(auth)])

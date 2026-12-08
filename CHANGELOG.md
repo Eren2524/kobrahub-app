@@ -1,5 +1,9 @@
 # KobraHub
 
+## 1.3.1
+- Printables-Modelle: Seite öffnet sich in der App, „Download“ antippen → Datei landet automatisch auf der Platte (Printables verlangt jetzt eine Bestätigung im Browser)
+- ZIP-Pakete mit mehreren Teilen werden automatisch entpackt
+
 ## 1.3
 - 26 Anwendungszwecke als Sammlungen: Kobra-Upgrades, Print-in-Place, Ohne Stützen, Schnell gedruckt, Gridfinity, Kabelmanagement, Ersatzteile, Fahrrad & E-Bike, Raspberry Pi …
 - Neue Filter: Zeitraum (Woche/Monat/Jahr), nur kostenlose Modelle, Sortierung „Am häufigsten gedruckt“
