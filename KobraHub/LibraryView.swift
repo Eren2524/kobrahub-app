@@ -8,6 +8,16 @@ struct LibCategory: Identifiable, Hashable {
     let icon: String
 }
 
+struct LibCollection: Identifiable, Hashable {
+    var id: String { name }
+    let name: String
+    let icon: String
+    let color: Color
+    let query: String
+    var category: Int? = nil
+    var sort: String = "popular"
+}
+
 struct LibGroup: Identifiable {
     let id: Int
     let name: String
@@ -141,6 +151,39 @@ enum LibCatalog {
         ("makes_count", "Am häufigsten gedruckt", "printer.fill"),
     ]
 
+    static let collections: [LibCollection] = [
+        .init(name: "Kobra-Upgrades", icon: "bolt.fill", color: .orange, query: "kobra", category: 138, sort: "popular"),
+        .init(name: "Print-in-Place", icon: "wand.and.stars", color: .purple, query: "print in place", sort: "makes_count"),
+        .init(name: "Ohne Stützen", icon: "rectangle.portrait.and.arrow.forward", color: .teal, query: "no supports", sort: "makes_count"),
+        .init(name: "Schnell gedruckt", icon: "hare.fill", color: .green, query: "quick print", sort: "popular"),
+        .init(name: "Bewegliche Tiere", icon: "lizard.fill", color: .mint, query: "articulated", sort: "makes_count"),
+        .init(name: "Fidget-Spielzeug", icon: "circle.hexagongrid.fill", color: .pink, query: "fidget", sort: "makes_count"),
+        .init(name: "Gridfinity", icon: "square.grid.3x3.fill", color: .indigo, query: "gridfinity", sort: "popular"),
+        .init(name: "Wand-Organisation", icon: "rectangle.grid.2x2.fill", color: .blue, query: "multiboard", sort: "popular"),
+        .init(name: "Kabelmanagement", icon: "cable.connector", color: .cyan, query: "cable management", sort: "makes_count"),
+        .init(name: "Halter & Ständer", icon: "iphone.gen3", color: .orange, query: "holder stand", sort: "makes_count"),
+        .init(name: "Boxen mit Deckel", icon: "shippingbox.fill", color: .brown, query: "box with lid", sort: "makes_count"),
+        .init(name: "Haken & Wandhalter", icon: "pin.fill", color: .gray, query: "wall hook", sort: "makes_count"),
+        .init(name: "Ersatzteile & Reparatur", icon: "wrench.adjustable.fill", color: .red, query: "replacement part", sort: "popular"),
+        .init(name: "Filament-Zubehör", icon: "circle.dotted", color: .teal, query: "spool holder", sort: "makes_count"),
+        .init(name: "Kalibrierung & Tests", icon: "ruler.fill", color: .yellow, query: "calibration", category: 12, sort: "makes_count"),
+        .init(name: "Werkstatt", icon: "hammer.fill", color: .orange, query: "workshop", category: 49, sort: "popular"),
+        .init(name: "Küchenhelfer", icon: "fork.knife", color: .green, query: "", category: 4, sort: "makes_count"),
+        .init(name: "Auto & Motorrad", icon: "car.fill", color: .blue, query: "", category: 89, sort: "popular"),
+        .init(name: "Fahrrad & E-Bike", icon: "bicycle", color: .green, query: "bike", sort: "popular"),
+        .init(name: "Raspberry Pi & Elektronik", icon: "cpu.fill", color: .red, query: "raspberry pi case", sort: "popular"),
+        .init(name: "Gaming & Controller", icon: "gamecontroller.fill", color: .purple, query: "controller stand", sort: "popular"),
+        .init(name: "Geschenkideen", icon: "gift.fill", color: .pink, query: "gift", sort: "popular"),
+        .init(name: "Schlüsselanhänger", icon: "key.fill", color: .yellow, query: "keychain", sort: "makes_count"),
+        .init(name: "Pflanzen & Vasen", icon: "leaf.fill", color: .green, query: "planter vase", sort: "popular"),
+        .init(name: "Mehrfarbig drucken", icon: "paintpalette.fill", color: .pink, query: "multicolor", sort: "popular"),
+        .init(name: "Weihnachten", icon: "snowflake", color: .red, query: "", category: 70, sort: "popular"),
+    ]
+
+    static let periods: [(days: Int, name: String)] = [
+        (0, "Jederzeit"), (7, "Diese Woche"), (30, "Dieser Monat"), (365, "Dieses Jahr"),
+    ]
+
     static let ideas = ["Schlüsselanhänger", "Handyhalter", "Kabelhalter", "Fidget", "Drache beweglich",
                         "Werkzeughalter", "Filament Clip", "Untersetzer", "Vase", "Organizer", "Haken", "Box mit Deckel"]
 }
@@ -154,6 +197,9 @@ struct LibraryView: View {
     @State private var materials: Set<Int> = []
     @State private var sort = "best_match"
     @State private var proven = false
+    @State private var days = 0
+    @State private var freeOnly = true
+    @State private var collection: LibCollection?
     @State private var items: [LibraryItem] = []
     @State private var loading = false
     @State private var loadingMore = false
@@ -167,7 +213,7 @@ struct LibraryView: View {
     private let pageSize = 30
 
     private var filterSignature: String {
-        "\(submitted)|\(source)|\(category?.id ?? 0)|\(materials.sorted())|\(sort)|\(proven)"
+        "\(submitted)|\(source)|\(category?.id ?? 0)|\(materials.sorted())|\(sort)|\(proven)|\(days)|\(freeOnly)"
     }
 
     var body: some View {
@@ -188,13 +234,28 @@ struct LibraryView: View {
                         Label("Gesucht als „\(translated)“", systemImage: "character.book.closed.fill")
                             .font(.caption).foregroundStyle(.secondary)
                     }
-                    if submitted.isEmpty && category == nil {
-                        Text("Ideen").font(.headline)
+                    if submitted.isEmpty && category == nil && collection == nil {
+                        HStack {
+                            Text("Anwendungszwecke").font(.headline)
+                            Spacer()
+                            Text("\(LibCatalog.collections.count) Sammlungen").font(.caption).foregroundStyle(.secondary)
+                        }
+                        LazyVGrid(columns: columns, spacing: 10) {
+                            ForEach(LibCatalog.collections) { c in
+                                Button { apply(c) } label: { CollectionCard(c: c) }.buttonStyle(.plain)
+                            }
+                        }
+                        Text("Schnell suchen").font(.headline).padding(.top, 4)
                         FlowChips(words: LibCatalog.ideas) { word in
                             query = word
                             submitted = word
                         }
                         Text(sort == "best_match" || sort == "popular" ? "Beliebt gerade" : "Ergebnisse").font(.headline).padding(.top, 4)
+                    } else if let c = collection {
+                        HStack(spacing: 10) {
+                            Image(systemName: c.icon).foregroundStyle(c.color)
+                            Text(c.name).font(.title3.bold())
+                        }
                     }
                     LazyVGrid(columns: columns, spacing: 12) {
                         ForEach(items, id: \.self) { item in
@@ -216,7 +277,7 @@ struct LibraryView: View {
             .background(Theme.bg.ignoresSafeArea())
             .navigationTitle("Bibliothek")
             .searchable(text: $query, prompt: "Suchen – auch auf Deutsch")
-            .onSubmit(of: .search) { submitted = query.trimmingCharacters(in: .whitespaces) }
+            .onSubmit(of: .search) { collection = nil; submitted = query.trimmingCharacters(in: .whitespaces) }
             .onChange(of: query) { _, new in if new.isEmpty && !submitted.isEmpty { submitted = "" } }
             .task(id: filterSignature) { await search() }
             .refreshable { await search() }
@@ -256,7 +317,7 @@ struct LibraryView: View {
 
     private func catTile(_ c: LibCategory?, _ name: String, _ icon: String) -> some View {
         Button {
-            withAnimation(.snappy) { category = c }
+            withAnimation(.snappy) { category = c; if collection != nil { collection = nil; query = ""; submitted = "" } }
         } label: {
             tileLabel(name, icon, active: category?.id == c?.id)
         }
@@ -303,8 +364,19 @@ struct LibraryView: View {
                 } label: {
                     pill(materials.isEmpty ? "Filament" : materialText, "circle.hexagongrid.fill", active: !materials.isEmpty)
                 }
+                Menu {
+                    Picker("Zeitraum", selection: $days) {
+                        ForEach(LibCatalog.periods, id: \.days) { p in Text(p.name).tag(p.days) }
+                    }
+                } label: {
+                    pill(LibCatalog.periods.first { $0.days == days }?.name ?? "Zeitraum", "calendar", active: days != 0)
+                }
                 Button { proven.toggle() } label: {
                     pill("Bewährt", "checkmark.seal.fill", active: proven)
+                }
+                .buttonStyle(.plain)
+                Button { freeOnly.toggle() } label: {
+                    pill(freeOnly ? "Nur kostenlos" : "Auch Premium", "eurosign.circle", active: !freeOnly)
                 }
                 .buttonStyle(.plain)
                 Menu {
@@ -337,13 +409,18 @@ struct LibraryView: View {
 
     @ViewBuilder
     private var activeFilters: some View {
-        if category != nil || !materials.isEmpty || proven || !submitted.isEmpty {
+        if category != nil || !materials.isEmpty || proven || !submitted.isEmpty || days != 0 || collection != nil {
             HStack(spacing: 6) {
-                if let c = category { removable(c.name) { category = nil } }
-                if !submitted.isEmpty { removable("„\(submitted)“") { query = ""; submitted = "" } }
+                if let c = collection {
+                    removable(c.name) { collection = nil; category = nil; query = ""; submitted = ""; sort = "best_match" }
+                } else {
+                    if let c = category { removable(c.name) { category = nil } }
+                    if !submitted.isEmpty { removable("„\(submitted)“") { query = ""; submitted = "" } }
+                }
                 Spacer()
                 Button("Zurücksetzen") {
                     category = nil; materials.removeAll(); proven = false; sort = "best_match"; query = ""; submitted = ""
+                    days = 0; freeOnly = true; collection = nil
                 }
                 .font(.caption.bold())
             }
@@ -364,6 +441,18 @@ struct LibraryView: View {
         .buttonStyle(.plain)
     }
 
+    private func apply(_ c: LibCollection) {
+        withAnimation(.snappy) {
+            collection = c
+            category = c.category.flatMap { id in
+                LibCatalog.groups.flatMap { [$0.asCategory] + $0.subs }.first { $0.id == id }
+            }
+            sort = c.sort
+            query = ""
+            submitted = c.query
+        }
+    }
+
     // MARK: Laden
 
     private func queryItems(offset: Int) -> [URLQueryItem] {
@@ -373,6 +462,8 @@ struct LibraryView: View {
         if let c = category { q.append(URLQueryItem(name: "category", value: String(c.id))) }
         if !materials.isEmpty { q.append(URLQueryItem(name: "materials", value: materials.sorted().map(String.init).joined(separator: ","))) }
         if proven { q.append(URLQueryItem(name: "proven", value: "true")) }
+        if days > 0 { q.append(URLQueryItem(name: "days", value: String(days))) }
+        q.append(URLQueryItem(name: "free", value: freeOnly ? "true" : "false"))
         return q
     }
 
@@ -403,6 +494,30 @@ struct LibraryView: View {
             items += res.items.filter { !known.contains($0.source + $0.id) }
             endReached = res.items.count < pageSize
         }
+    }
+}
+
+struct CollectionCard: View {
+    let c: LibCollection
+
+    var body: some View {
+        HStack(spacing: 10) {
+            Image(systemName: c.icon)
+                .font(.system(size: 17, weight: .bold))
+                .foregroundStyle(c.color)
+                .frame(width: 38, height: 38)
+                .background(c.color.opacity(0.16), in: RoundedRectangle(cornerRadius: 11, style: .continuous))
+            Text(c.name)
+                .font(.footnote.weight(.semibold))
+                .foregroundStyle(.white)
+                .lineLimit(2)
+                .multilineTextAlignment(.leading)
+            Spacer(minLength: 0)
+        }
+        .padding(10)
+        .frame(maxWidth: .infinity, minHeight: 58, alignment: .leading)
+        .background(Theme.card, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).stroke(c.color.opacity(0.25)))
     }
 }
 

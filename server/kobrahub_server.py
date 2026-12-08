@@ -365,7 +365,7 @@ def translate_query(q: str) -> str:
 @app.get("/api/library/search", dependencies=[Depends(auth)])
 def library_search(q: str = "", source: str = "printables", limit: int = 30, offset: int = 0,
                    category: int | None = None, materials: str = "", sort: str = "best_match",
-                   proven: bool = False):
+                   proven: bool = False, days: int = 0, free: bool = True):
     q = q.strip()
     query = translate_query(q) if q else ""
     try:
@@ -401,6 +401,9 @@ def library_search(q: str = "", source: str = "printables", limit: int = 30, off
             call.append(f"materialIds: [{', '.join(mats)}]")
         if proven:
             call.append("hasMake: true")
+        if days and days > 0:
+            call.append(f"publishedDateLimitDays: {int(days)}")
+        call.append("paid: free" if free else "paid: all")
         gql = f"""query Search({', '.join(args)}) {{
           result: searchPrints2({', '.join(call)}) {{
             items {{ id name slug likesCount makesCount user {{ publicUsername }} image {{ filePath }} }}
